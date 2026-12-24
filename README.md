@@ -4,7 +4,7 @@
 
 **A gentle break reminder that lives in your macOS menu bar.**
 
-Every so often, WalkAway takes over your screens with a calm countdown and a nudge to stand up, stretch, hydrate, or rest your eyes. The rest of the time it stays out of your way: it pauses itself during meetings, resets when you've been away, and pauses your video when a break begins.
+Every so often, WalkAway takes over your screens with a calm countdown and a nudge to stand up, stretch, hydrate, or rest your eyes. The rest of the time it stays out of your way: it holds breaks until your meetings end, resets when you've been away, and pauses your video when a break begins.
 
 ![macOS](https://img.shields.io/badge/macOS-15.2%2B-000000?logo=apple&logoColor=white)
 ![Swift](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)
@@ -28,7 +28,7 @@ Long, unbroken stretches at a screen lead to eye strain, stiff shoulders, and sl
 - **A soft chime** when the break ends.
 
 ### Smart enough to stay out of your way
-- **Pauses for meetings.** Detects active **Zoom**, **Microsoft Teams**, and **Webex** calls, pauses the timer, and resumes automatically when the call ends.
+- **Never interrupts a meeting.** Detects active **Zoom**, **Microsoft Teams**, and **Webex** calls. The timer keeps running (you're still at your screen), but if a break comes due mid-call it waits. When the call ends, you get a heads-up and the break starts 2 minutes later.
 - **Pauses your media.** When a break starts, whatever is playing (a YouTube video in Safari, Music, Spotify, …) is paused, so it doesn't keep running behind the overlay. Media that's already paused stays paused.
 - **Knows when you're away.** After a minute with no keyboard or mouse input, the countdown freezes, so a break never fires at an empty desk. Idle past your threshold and the cycle resets. It stays reset until you're back.
 - **Counts screen-off time as a break.** If the screen saver, lock screen, display sleep or Mac sleep lasts 10 seconds or more, the cycle starts fresh.
@@ -48,7 +48,7 @@ Click the walking-figure icon in the menu bar. The top of the popover shows a co
 | Break every | 30 min | 30–120 min |
 | Short break | 30 sec | 30–180 sec |
 | Long break (every 3rd break) | 5 min | 5–30 min |
-| Pause during meetings | On | On / Off |
+| Hold breaks during meetings | On | On / Off |
 | Reset when away for | 10 min | 5–60 min |
 | Launch at login | Off | On / Off |
 
@@ -60,8 +60,9 @@ flowchart LR
     B -->|30 s| C[Break overlay<br/>media paused]
     C -->|countdown ends<br/>or Skip| D[Chime]
     D --> A
-    A -.->|meeting detected| P[Paused]
-    P -.->|meeting ends| A
+    A -.->|break due<br/>during a call| M[Break held]
+    M -.->|call ends| G[2-minute heads-up]
+    G --> C
     A -.->|idle past threshold, or<br/>screen off ≥ 10 s| W[Away<br/>timer reset]
     W -.->|any input| A
 ```
@@ -75,7 +76,7 @@ The countdown only runs while you're actually at your Mac:
 | No input for 60 seconds | Frozen |
 | No input past your inactivity threshold | Reset to the full interval, shown as **Away** until you're back |
 | Screen saver, lock, display or Mac sleep for 10 s or more | Reset, shown as **Away** |
-| A meeting is detected | Paused, never reset |
+| You're in a meeting | Runs, even without input. If it reaches zero, the break waits until the call ends, then starts 2 minutes later |
 
 ## Getting started
 
@@ -105,7 +106,7 @@ To quit, open the menu bar popover and click **Quit WalkAway** (or press **⌘Q*
 
 - **Nothing leaves your Mac.** No network access, no analytics, no accounts.
 - Settings are stored locally in `UserDefaults`.
-- Meeting detection only looks at which apps are running, their window titles, and CPU usage. It never accesses your camera, microphone, or meeting content.
+- Meeting detection only looks at which apps are running and at macOS power assertions (the same list `pmset -g assertions` shows). It never accesses your camera, microphone, or meeting content.
 
 ## Under the hood
 
@@ -130,7 +131,7 @@ Every 2 seconds, while the option is on, WalkAway checks each meeting app in tur
 | --- | --- |
 | Zoom | The in-meeting helper process (`CptHost`) is running |
 | Webex | The meeting host process (`washost`) is running |
-| Teams | Average CPU use stays above 10% for about 10 seconds |
+| Teams | The *Microsoft Teams Call in progress* power assertion is held. New Teams creates it when a call starts (muted or not) and releases it on hang-up |
 
 ### Pausing media
 macOS has no public API to control another app's playback. Since macOS 15.4, the private `MediaRemote` framework also refuses requests from third-party apps. WalkAway gets around this by running a short script with Apple's own `/usr/bin/perl`, which macOS still allows to use `MediaRemote`. The script checks whether anything is playing and, if it is, sends an explicit **Pause** command. It never sends a play/pause toggle, so it can't accidentally resume something. If the script fails, WalkAway sends the Pause command directly as a fallback.
@@ -146,15 +147,14 @@ to get a break every minute. Set it back to `nil` before committing.
 
 To run the unit tests:
 ```bash
-xcodebuild test -project WalkAway.xcodeproj -scheme WalkAway -only-testing:WalkAwayTests \
-  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
+xcodebuild test -project WalkAway.xcodeproj -scheme WalkAway -only-testing:WalkAwayTests
 ```
 
 ## Known limitations
 
 - **Media pausing relies on private macOS behavior** and could break in a future macOS update.
 - Only the app macOS considers “Now Playing” is paused, which is usually the one you used most recently.
-- Teams detection is a heuristic and can occasionally misfire.
+- Teams detection supports the new Teams app (2023 and later). Classic Teams is retired and isn't detected.
 - Anything that keeps the display awake counts as watching video, so the away reset won't trigger while it runs. That includes Amphetamine, `caffeinate -d`, Keynote and Zoom calls.
 - Browser-based meetings (Google Meet, Teams on the web) aren't detected.
 

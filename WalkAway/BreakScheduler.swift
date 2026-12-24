@@ -19,6 +19,8 @@ struct BreakScheduler {
         var screenOffResetDelay: TimeInterval = 10
         /// How long before a break the heads-up is shown.
         var warningLead: TimeInterval = 30
+        /// A break that came due during a meeting starts this long after the meeting ends.
+        var postMeetingGrace: TimeInterval = 120
         /// Idle below this while away means the user is back.
         var returnIdleTolerance: TimeInterval = 2
         /// Caps a single tick so a stalled run loop can't jump the countdown.
@@ -37,7 +39,8 @@ struct BreakScheduler {
     }
 
     enum Event: Equatable {
-        case warning, breakDue, wentAway, returned
+        /// `breakAfterMeeting`: the meeting ended with a break due (or nearly due), so it starts after `postMeetingGrace`.
+        case warning, breakDue, wentAway, returned, breakAfterMeeting
     }
 
     var configuration: Configuration
@@ -45,6 +48,8 @@ struct BreakScheduler {
     private(set) var remaining: TimeInterval
     private(set) var screenOffSince: TimeInterval?
     private var hasWarned = false
+    /// Set while working through a meeting, so the tick after it ends can apply the post-meeting grace.
+    private var wasInMeeting = false
 
     init(configuration: Configuration) {
         self.configuration = configuration
@@ -55,6 +60,7 @@ struct BreakScheduler {
     mutating func resetCycle() {
         remaining = configuration.workInterval
         hasWarned = false
+        wasInMeeting = false
     }
 
     mutating func finishBreak() {
@@ -93,12 +99,28 @@ struct BreakScheduler {
             return [.returned]
 
         case .working:
-            if inputs.isInMeeting { return [] }
+            let step = min(max(elapsed, 0), configuration.maxTickStep)
+            if inputs.isInMeeting {
+                // The user is at the computer, so the countdown keeps running, idle or not.
+                // A break that comes due waits at zero until the meeting ends; no heads-up mid-call.
+                wasInMeeting = true
+                remaining = max(0, remaining - step)
+                return []
+            }
+            if wasInMeeting {
+                wasInMeeting = false
+                if remaining < configuration.postMeetingGrace {
+                    // Never start a break right as a call ends: give a fresh lead time and warning
+                    remaining = configuration.postMeetingGrace
+                    hasWarned = false
+                    return [.breakAfterMeeting]
+                }
+            }
             if !inputs.isVideoPlaying {
                 if inputs.idleSeconds >= configuration.awayThreshold { return goAway() }
                 if inputs.idleSeconds >= configuration.idleGrace { return [] }
             }
-            return countDown(by: min(max(elapsed, 0), configuration.maxTickStep))
+            return countDown(by: step)
         }
     }
 

@@ -66,12 +66,55 @@ struct BreakSchedulerTests {
         #expect(scheduler.remaining == 1500)
     }
 
-    @Test func idleDuringMeetingDoesNotResetOrCountDown() {
+    @Test func meetingKeepsCountingDownEvenWhenIdle() {
         var scheduler = makeScheduler()
         let inMeeting = BreakScheduler.Inputs(idleSeconds: 900, isInMeeting: true)
-        #expect(run(&scheduler, seconds: 300, inputs: inMeeting).isEmpty)
+        #expect(run(&scheduler, seconds: 300, inputs: inMeeting).isEmpty, "no away reset during a call")
         #expect(scheduler.phase == .working)
-        #expect(scheduler.remaining == 1800)
+        #expect(scheduler.remaining == 1500)
+    }
+
+    @Test func breakDueDuringMeetingWaitsWithoutWarning() {
+        var scheduler = makeScheduler()
+        let inMeeting = BreakScheduler.Inputs(idleSeconds: 0, isInMeeting: true)
+        #expect(run(&scheduler, seconds: 2400, inputs: inMeeting).isEmpty, "no heads-up and no break mid-call")
+        #expect(scheduler.phase == .working)
+        #expect(scheduler.remaining == 0)
+    }
+
+    @Test func breakStartsTwoMinutesAfterMeetingEnds() {
+        var scheduler = makeScheduler()
+        run(&scheduler, seconds: 2400, inputs: .init(idleSeconds: 0, isInMeeting: true))
+
+        #expect(scheduler.tick(elapsed: 1, now: 2401, inputs: active) == [.breakAfterMeeting])
+        #expect(scheduler.remaining == 120)
+
+        // The usual 30 s heads-up still comes, then the break
+        let events = run(&scheduler, seconds: 120, inputs: active, start: 2401)
+        #expect(events == [.warning, .breakDue])
+        #expect(scheduler.phase == .onBreak)
+    }
+
+    @Test func meetingEndingCloseToBreakStillGetsGrace() {
+        var scheduler = makeScheduler()
+        run(&scheduler, seconds: 1760, inputs: .init(idleSeconds: 0, isInMeeting: true))
+        #expect(scheduler.remaining == 40)
+        #expect(scheduler.tick(elapsed: 1, now: 1761, inputs: active) == [.breakAfterMeeting])
+        #expect(scheduler.remaining == 120)
+    }
+
+    @Test func meetingEndingWithTimeLeftChangesNothing() {
+        var scheduler = makeScheduler()
+        run(&scheduler, seconds: 600, inputs: .init(idleSeconds: 0, isInMeeting: true))
+        #expect(scheduler.tick(elapsed: 1, now: 601, inputs: active).isEmpty)
+        #expect(scheduler.remaining == 1199)
+    }
+
+    @Test func pausedThroughMeetingEndStillGetsGrace() {
+        var scheduler = makeScheduler()
+        run(&scheduler, seconds: 2000, inputs: .init(idleSeconds: 0, isInMeeting: true))
+        run(&scheduler, seconds: 60, inputs: .init(idleSeconds: 0, isManuallyPaused: true), start: 2000)
+        #expect(scheduler.tick(elapsed: 1, now: 2061, inputs: active) == [.breakAfterMeeting])
     }
 
     @Test func briefScreenOffDoesNotReset() {

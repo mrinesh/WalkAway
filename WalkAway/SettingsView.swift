@@ -56,7 +56,7 @@ struct SettingsView: View {
             }
 
             SettingsSection("Smart pausing") {
-                ToggleRow("Pause during meetings", isOn: $pauseForMeetingAppsEnabled)
+                ToggleRow("Hold breaks during meetings", isOn: $pauseForMeetingAppsEnabled)
                 Divider()
                 PickerRow("Reset when away for", selection: $inactivityThresholdMinutes, values: Array(stride(from: 5, through: 60, by: 5))) { "\($0) min" }
             }
@@ -92,7 +92,9 @@ private struct StatusHeader: View {
     let status: TimerStatus
     let onPauseResume: () -> Void
 
-    private var isPaused: Bool { status.state == .paused || status.state == .inMeeting }
+    private var isPaused: Bool { status.state == .paused }
+    /// The countdown hit zero during a call; the break is held until the call ends.
+    private var isBreakWaiting: Bool { status.state == .inMeeting && status.remaining <= 0 }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -126,7 +128,6 @@ private struct StatusHeader: View {
         }
         .buttonBorderShape(.circle)
         .controlSize(.large)
-        .disabled(status.state == .inMeeting)
         .help(isPaused ? "Resume timer" : "Pause timer")
         .accessibilityLabel(isPaused ? "Resume timer" : "Pause timer")
 
@@ -145,7 +146,8 @@ private struct StatusHeader: View {
     private var tint: Color {
         switch status.state {
         case .running: .accentColor
-        case .paused, .inMeeting: .orange
+        case .inMeeting: isBreakWaiting ? .orange : .accentColor
+        case .paused: .orange
         case .away: .secondary
         }
     }
@@ -170,7 +172,7 @@ private struct StatusHeader: View {
             let length = status.nextBreakSeconds < 60 ? "\(status.nextBreakSeconds) sec" : "\(status.nextBreakSeconds / 60) min"
             return "\(status.nextBreakIsLong ? "Long" : "Short") break, \(length)"
         case .paused: return "Resume when you're ready"
-        case .inMeeting: return "Resumes when the call ends"
+        case .inMeeting: return isBreakWaiting ? "Break starts 2 min after the call" : "Breaks wait until the call ends"
         case .away: return "Starts when you're back"
         }
     }

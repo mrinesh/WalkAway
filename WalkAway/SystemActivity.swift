@@ -22,4 +22,15 @@ enum SystemActivity {
               let assertions = status?.takeRetainedValue() as? [String: Int] else { return false }
         return (assertions["PreventUserIdleDisplaySleep"] ?? 0) > 0
     }
+
+    /// True while any process holds a power assertion with exactly this name (as listed by `pmset -g assertions`).
+    /// Needs no permissions.
+    static func hasPowerAssertion(named name: String) -> Bool {
+        var byProcess: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&byProcess) == kIOReturnSuccess,
+              let processes = byProcess?.takeRetainedValue() as? [Int: [[String: Any]]] else { return false }
+        return processes.values.contains { assertions in
+            assertions.contains { $0[kIOPMAssertionNameKey] as? String == name }
+        }
+    }
 }

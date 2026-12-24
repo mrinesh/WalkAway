@@ -79,7 +79,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     // Current state
     var isBreakActive = false
     var remainingSeconds = 0 // Remaining seconds *during* a break
-    var pausedForMeetingApp: Bool = false // Added missing property declaration
+    var isInMeeting = false // A meeting app is in a call (and meeting detection is on)
     
     // Motivational messages
     let motivationalMessages = [
@@ -99,12 +99,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     
     // Add a published property to update the UI with time remaining
     @objc dynamic var timeUntilBreakFormatted: String = "--:--"
-    
-    // Add properties for CPU tracking
-    private var teamsCPUHistory: [Double] = []
-    private let cpuHistoryMaxCount = 5 // 5 samples at 2-second intervals = 10 seconds
-    private var lastCPUTime: (user: UInt64, system: UInt64)?
-    private var lastCPUCheckTime: Date?
     
     // Work timer state (see BreakScheduler)
     private lazy var scheduler = BreakScheduler(configuration: currentSchedulerConfiguration())
@@ -155,56 +149,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     // MARK: - Teams Meeting Detector
+    /// New Teams (com.microsoft.teams2) holds a power assertion with this name for exactly the length of a call,
+    /// muted or not, and releases it on hang-up. Reading assertions needs no permissions.
     class TeamsMeetingDetector: MeetingDetector {
         var name: String { "Teams" }
-        private var cpuHistory: [Double] = []
-        private let cpuHistoryMaxCount = 5
-        private var lastCPUTime: (user: UInt64, system: UInt64)?
-        private var lastCPUCheckTime: Date?
-        
+        private static let callAssertionName = "Microsoft Teams Call in progress"
+
         func isInMeeting() -> Bool {
-            // First check if Teams is running
-            guard let teamsApp = NSWorkspace.shared.runningApplications.first(where: { $0.executableURL?.lastPathComponent == "MSTeams" }) else {
-                cpuHistory.removeAll()
-                lastCPUTime = nil
-                lastCPUCheckTime = nil
-                return false
-            }
-            
-            // Get CPU usage
-            let pid = teamsApp.processIdentifier
-            var info = proc_taskinfo()
-            let size = MemoryLayout<proc_taskinfo>.size
-            let result = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, Int32(size))
-            
-            if result <= 0 {
-                print("[Meeting Check] Error getting Teams process info: \(result)")
-                return false
-            }
-            
-            let now = Date()
-            let currentCPUTime = (user: info.pti_total_user, system: info.pti_total_system)
-            
-            // Calculate CPU usage percentage
-            var cpuUsage: Double = 0.0
-            if let lastTime = lastCPUTime, let lastCheck = lastCPUCheckTime {
-                let timeDiff = now.timeIntervalSince(lastCheck)
-                let userDiff = Double(currentCPUTime.user - lastTime.user)
-                let systemDiff = Double(currentCPUTime.system - lastTime.system)
-                
-                cpuUsage = ((userDiff + systemDiff) / (timeDiff * 10_000_000.0)) * 100.0
-                
-                cpuHistory.append(cpuUsage)
-                if cpuHistory.count > cpuHistoryMaxCount {
-                    cpuHistory.removeFirst()
-                }
-            }
-            
-            lastCPUTime = currentCPUTime
-            lastCPUCheckTime = now
-            
-            let averageCPU = cpuHistory.isEmpty ? 0.0 : cpuHistory.reduce(0.0, +) / Double(cpuHistory.count)
-            return averageCPU > 10.0
+            SystemActivity.hasPowerAssertion(named: Self.callAssertionName)
         }
     }
 
@@ -223,7 +175,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         func checkForActiveMeetings() -> (isActive: Bool, activeMeetingApp: String?) {
             for detector in detectors {
                 if detector.isInMeeting() {
-                    print("[Meeting Check] \(detector.name) meeting detected")
                     return (true, detector.name)
                 }
             }
@@ -240,14 +191,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         
         // Set up status item in menu bar
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        
-        // Add workspace notification observer for app switching
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self,
-            selector: #selector(handleAppActivation(_:)),
-            name: NSWorkspace.didActivateApplicationNotification,
-            object: nil
-        )
         
         if let button = statusItem?.button {
             button.image = NSImage(systemSymbolName: "figure.walk", accessibilityDescription: "WalkAway")
@@ -331,8 +274,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         let inputs = BreakScheduler.Inputs(
             idleSeconds: SystemActivity.secondsSinceLastInput(),
             isVideoPlaying: SystemActivity.isDisplaySleepPrevented(),
-            isInMeeting: pausedForMeetingApp,
-            isManuallyPaused: isPaused && !pausedForMeetingApp
+            isInMeeting: isInMeeting,
+            isManuallyPaused: isPaused
         )
         handle(scheduler.tick(elapsed: elapsed, now: Date().timeIntervalSinceReferenceDate, inputs: inputs))
         updateTimeDisplay()
@@ -355,6 +298,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 }
             case .returned:
                 print("[Activity] User is back. Timer resumed.")
+            case .breakAfterMeeting:
+                print("[Meeting Check] Meeting ended with a break due. Break in \(Int(scheduler.configuration.postMeetingGrace))s.")
+                showPauseNotification(message: "Meeting over. Your break starts in 2 minutes.")
             }
         }
     }
@@ -470,10 +416,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     func timerStatus() -> TimerStatus {
         let state: TimerStatus.State
-        if pausedForMeetingApp {
-            state = .inMeeting
-        } else if isPaused {
+        if isPaused {
             state = .paused
+        } else if isInMeeting && scheduler.phase == .working {
+            state = .inMeeting
         } else if scheduler.phase == .away {
             state = .away
         } else {
@@ -491,20 +437,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     // MARK: - Pause / Resume
 
-    func pauseTimer(isMeetingPause: Bool = false) {
+    func pauseTimer() {
         guard !isPaused && !isBreakActive else { return }
         isPaused = true
-        pausedForMeetingApp = isMeetingPause
-        if isMeetingPause {
-            showPauseNotification(message: "Timer paused for Meeting App")
-        }
         updateTimeDisplay()
     }
 
     func resumeTimer() {
         guard isPaused && !isBreakActive else { return }
         isPaused = false
-        pausedForMeetingApp = false
         updateTimeDisplay()
     }
 
@@ -577,15 +518,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
     
     func toggleLaunchAtLogin() {
-        print("Setting Launch at Login to: \(launchAtLoginEnabled)")
+        let status = SMAppService.mainApp.status
+        print("Setting Launch at Login to: \(launchAtLoginEnabled) (current status: \(status.rawValue))")
         do {
             if launchAtLoginEnabled {
-                if SMAppService.mainApp.status == .notRegistered {
+                // .notFound happens when the login item was removed or went stale; registering again fixes it.
+                // .requiresApproval means the user switched it off in System Settings, so leave that alone.
+                if status == .notRegistered || status == .notFound {
                     try SMAppService.mainApp.register()
                     print("Successfully registered app for launch at login.")
                 }
             } else {
-                if SMAppService.mainApp.status == .enabled {
+                if status == .enabled || status == .requiresApproval {
                     try SMAppService.mainApp.unregister()
                     print("Successfully unregistered app from launch at login.")
                 }
@@ -597,126 +541,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
     
-    // MARK: - Meeting App Handling & Activation
-    @objc func handleAppActivation(_ notification: Notification) {
-        guard pauseForMeetingAppsEnabled else { return } // Only act if feature is enabled
-        
-        guard let activatedApp = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-              let bundleID = activatedApp.bundleIdentifier else { return }
-              
-        // Check specifically for Zoom activation
-        if bundleID == "us.zoom.xos" {
-            // Check if timer is actively running
-            if !isPaused && !isBreakActive {
-                
-                // Get all windows
-                let options = CGWindowListOption(arrayLiteral: .optionOnScreenOnly, .excludeDesktopElements)
-                guard let windowList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[CFString: Any]] else { return }
-                
-                // Look specifically for Zoom meeting windows
-                var zoomMeetingActive = false
-                let zoomPID = activatedApp.processIdentifier
-                
-                print("Checking Zoom windows for PID: \(zoomPID)")
-                
-                for windowDict in windowList {
-                    guard let ownerPID = windowDict[kCGWindowOwnerPID] as? pid_t,
-                          ownerPID == zoomPID,
-                          let isOnscreen = windowDict[kCGWindowIsOnscreen] as? Bool,
-                          isOnscreen,
-                          let alpha = windowDict[kCGWindowAlpha] as? Double,
-                          alpha > 0 else { continue }
-                    
-                    // Debug: Print window names to help identify patterns
-                    if let name = windowDict[kCGWindowName] as? String {
-                        print("Found Zoom window: '\(name)'")
-                    }
-                    
-                    // Check for any window name that indicates an active meeting
-                    if let windowName = windowDict[kCGWindowName] as? String {
-                        // Common Zoom meeting window patterns
-                        let meetingPatterns = [
-                            "Zoom Meeting",
-                            "zoom share",
-                            "Zoom Webinar",
-                            "Zoom Video",
-                            "Meeting Controls",
-                            "Zoom Group Chat",
-                            "Participants",
-                            "Chat",
-                            "Share Screen",
-                            "Audio Conference"
-                        ]
-                        
-                        // Check if window name contains any of our patterns
-                        if meetingPatterns.contains(where: { windowName.contains($0) }) ||
-                           // Also check for common meeting UI elements
-                           (windowName.contains("Zoom") && 
-                            (windowName.contains("Controls") || 
-                             windowName.contains("Participants") || 
-                             windowName.contains("Share"))) {
-                            print("Detected active meeting window: '\(windowName)'")
-                            zoomMeetingActive = true
-                            break
-                        }
-                    }
-                }
-
-                if zoomMeetingActive {
-                    print("Zoom meeting detected. Pausing timer.")
-                    pauseTimer(isMeetingPause: true)
-                } else {
-                    print("Zoom is open but no active meeting detected. Timer continues.")
-                    // If timer was paused for a meeting and meeting ended, resume
-                    if isPaused && pausedForMeetingApp {
-                        resumeTimer()
-                    }
-                }
-            }
-        } else if bundleID == ownBundleID { 
-            // WalkAway itself became active
-            if isPaused && pausedForMeetingApp {
-                // Check if Zoom still has an active meeting before resuming
-                if let zoomApp = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "us.zoom.xos" }) {
-                    let options = CGWindowListOption(arrayLiteral: .optionOnScreenOnly, .excludeDesktopElements)
-                    if let windowList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[CFString: Any]] {
-                        var meetingStillActive = false
-                        let zoomPID = zoomApp.processIdentifier
-                        
-                        for windowDict in windowList {
-                            if let ownerPID = windowDict[kCGWindowOwnerPID] as? pid_t,
-                               ownerPID == zoomPID,
-                               let windowName = windowDict[kCGWindowName] as? String,
-                               let isOnscreen = windowDict[kCGWindowIsOnscreen] as? Bool,
-                               isOnscreen,
-                               (windowName.contains("Zoom Meeting") || 
-                                windowName.contains("zoom share") ||
-                                windowName.contains("zoom share statusbar window")) {
-                                meetingStillActive = true
-                                break
-                            }
-                        }
-                        
-                        if !meetingStillActive {
-                            print("WalkAway activated and no active Zoom meeting detected. Resuming timer.")
-                            resumeTimer()
-                        }
-                    }
-                } else {
-                    // Zoom is not running anymore, safe to resume
-                    print("WalkAway activated and Zoom not running. Resuming timer.")
-                    resumeTimer()
-                }
-            }
-        }
-        // Note: Logic for other meeting apps (Teams, etc.) is currently removed based on the request
-        // To re-add, you would replicate the Zoom check structure for their bundle IDs.
-    }
-    
     // MARK: - Cleanup
     deinit {
         screenObservers.forEach { $0.center.removeObserver($0.token) }
-        NSWorkspace.shared.notificationCenter.removeObserver(self)
         tickTimer?.invalidate()
         breakCountdownTimer?.invalidate()
         meetingCheckTimer?.invalidate()
@@ -732,20 +559,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
 
+    /// Only records whether a call is in progress; BreakScheduler decides what that means
+    /// (the countdown keeps running, and a break that comes due waits until the call ends).
+    /// Turning the setting off counts as the meeting ending.
     func checkForActiveMeetings() {
-        guard pauseForMeetingAppsEnabled,
-              !isBreakActive else {
-            return
-        }
-
-        let meetingStatus = meetingMonitor.checkForActiveMeetings()
-
-        if meetingStatus.isActive && !isPaused {
-            print("[Meeting Check] \(meetingStatus.activeMeetingApp ?? "Unknown") meeting detected. Pausing timer.")
-            pauseTimer(isMeetingPause: true)
-        } else if !meetingStatus.isActive && isPaused && pausedForMeetingApp {
-            print("[Meeting Check] No active meetings detected. Resuming timer.")
-            resumeTimer()
+        let meetingStatus = pauseForMeetingAppsEnabled ? meetingMonitor.checkForActiveMeetings() : (isActive: false, activeMeetingApp: nil)
+        guard meetingStatus.isActive != isInMeeting else { return }
+        isInMeeting = meetingStatus.isActive
+        if isInMeeting {
+            print("[Meeting Check] \(meetingStatus.activeMeetingApp ?? "Unknown") meeting started. Breaks will wait until it ends.")
+            // Don't let a heads-up toast sit on screen during the call
+            notificationWindowController?.closeNotificationImmediately()
+            notificationWindowController = nil
+        } else {
+            print("[Meeting Check] Meeting ended.")
         }
     }
 }

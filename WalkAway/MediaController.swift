@@ -48,6 +48,8 @@ final class MediaController {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.perlPath)
         process.arguments = ["-e", Self.pauseScript]
+        // Don't inherit our environment: PERL5OPT/PERL5LIB would let it load arbitrary code into perl
+        process.environment = [:]
         let output = Pipe()
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
