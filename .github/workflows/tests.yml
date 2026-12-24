@@ -1,0 +1,26 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Unit tests and Release build
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Run unit tests
+        run: xcodebuild test -project WalkAway.xcodeproj -scheme WalkAway -only-testing:WalkAwayTests -destination 'platform=macOS'
+
+      - name: Build universal Release
+        run: scripts/build-release.sh

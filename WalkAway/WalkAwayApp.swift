@@ -22,7 +22,7 @@ struct WalkAwayApp: App {
     }
 }
 
-// Simple placeholder view for the main settings window (if needed)
+// Shown only if the system Settings window opens; settings live in the menu bar popover
 struct SettingsPlaceholderView: View {
     var body: some View {
         Text("Configure WalkAway settings via the menu bar icon.")
@@ -38,16 +38,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     var notificationWindowController: NotificationWindowController? // Controller for the notification popup
     private var tickTimer: Timer? // Drives the work timer once per second
     private var breakCountdownTimer: Timer? // Counts down the break overlay
-    private var meetingCheckTimer: Timer? // Added: Timer to check for active meetings
+    private var meetingCheckTimer: Timer? // Polls meeting apps every 2 seconds
     
     // Settings (persisted with UserDefaults)
     @AppStorage("breakFrequencyMinutes") var breakFrequencyMinutes: Int = 30
     @AppStorage("shortBreakDurationSeconds") var shortBreakDurationSeconds: Int = 30
-    @AppStorage("longBreakDurationSeconds") var longBreakDurationSeconds: Int = 300 // Changed to 5 minutes (300 seconds)
+    @AppStorage("longBreakDurationSeconds") var longBreakDurationSeconds: Int = 300
     @AppStorage("breakCycleCount") var breakCycleCount: Int = 0
-    @AppStorage("launchAtLoginEnabled") var launchAtLoginEnabled: Bool = false // Added for launch setting
+    @AppStorage("launchAtLoginEnabled") var launchAtLoginEnabled: Bool = false
     @AppStorage("pauseForMeetingAppsEnabled") var pauseForMeetingAppsEnabled: Bool = true
-    @AppStorage("inactivityThresholdMinutes") var inactivityThresholdMinutes: Int = 10 // New setting
+    @AppStorage("inactivityThresholdMinutes") var inactivityThresholdMinutes: Int = 10
     
     // TEMP testing override: set to nil to use the user's configured frequency
     private let testingBreakFrequencyMinutes: Int? = nil
@@ -75,8 +75,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     // Pause state tracking
     var isPaused: Bool = false
     
-    // Add a published property to update the UI with time remaining
-    @objc dynamic var timeUntilBreakFormatted: String = "--:--"
     
     // Work timer state (see BreakScheduler)
     private lazy var scheduler = BreakScheduler(configuration: currentSchedulerConfiguration())
@@ -137,6 +135,28 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
 
+    // MARK: - Microphone Call Detector
+    /// Catches calls the app-specific detectors can't: Google Meet and Teams in a browser, Slack huddles,
+    /// Discord, FaceTime, and so on. Any app recording from the microphone counts, except macOS's own
+    /// background services (Siri listens all the time). Web calls keep the mic open while muted,
+    /// so a muted call still counts.
+    class MicrophoneCallDetector: MeetingDetector {
+        var name: String { "Microphone" }
+
+        func isInMeeting() -> Bool {
+            SystemActivity.bundleIDsUsingMicrophone().contains(where: Self.countsAsCall)
+        }
+
+        /// Apple apps that make calls, and the WebKit process that records for Safari's web calls
+        private static let applePrefixesThatCount = ["com.apple.FaceTime", "com.apple.Safari", "com.apple.WebKit."]
+
+        static func countsAsCall(bundleID: String) -> Bool {
+            guard !bundleID.isEmpty, bundleID != Bundle.main.bundleIdentifier else { return false }
+            guard bundleID.hasPrefix("com.apple.") else { return true }
+            return applePrefixesThatCount.contains { bundleID.hasPrefix($0) }
+        }
+    }
+
     // MARK: - Meeting Monitor
     class MeetingMonitor {
         private let detectors: [MeetingDetector]
@@ -145,7 +165,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             self.detectors = [
                 ZoomMeetingDetector(),
                 WebexMeetingDetector(),
-                TeamsMeetingDetector()
+                TeamsMeetingDetector(),
+                MicrophoneCallDetector() // Last: the catch-all for browser and other calls
             ]
         }
         
@@ -222,9 +243,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             } else {
                 popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
                 popover.contentViewController?.view.window?.makeKey()
-                
-                // Add this line to ensure the time display is updated immediately when opening the popover
-                updateTimeDisplay()
+
             }
         }
     }
@@ -238,7 +257,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
         RunLoop.main.add(timer, forMode: .common)
         tickTimer = timer
-        updateTimeDisplay()
     }
 
     private func tick() {
@@ -255,7 +273,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             isManuallyPaused: isPaused
         )
         handle(scheduler.tick(elapsed: elapsed, now: Date().timeIntervalSinceReferenceDate, inputs: inputs))
-        updateTimeDisplay()
     }
 
     private func handle(_ events: [BreakScheduler.Event]) {
@@ -287,7 +304,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         print("Restarting timer with new settings")
         scheduler.configuration = currentSchedulerConfiguration()
         scheduler.resetCycle()
-        updateTimeDisplay()
     }
 
     func showCustomNotification() {
@@ -363,7 +379,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
 
         scheduler.finishBreak()
-        updateTimeDisplay()
     }
 
     private func closeBreakOverlay() {
@@ -382,14 +397,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         return String(format: "%02d:%02d", minutes, remainingSeconds)
     }
 
-    func updateTimeDisplay() {
-        if isBreakActive { return }
-        if scheduler.phase == .away && !isPaused {
-            timeUntilBreakFormatted = "Away"
-        } else {
-            timeUntilBreakFormatted = formatTime(seconds: Int(scheduler.remaining.rounded(.up)))
-        }
-    }
 
     func timerStatus() -> TimerStatus {
         let state: TimerStatus.State
@@ -417,13 +424,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     func pauseTimer() {
         guard !isPaused && !isBreakActive else { return }
         isPaused = true
-        updateTimeDisplay()
     }
 
     func resumeTimer() {
         guard isPaused && !isBreakActive else { return }
         isPaused = false
-        updateTimeDisplay()
     }
 
     func togglePauseResume() {
@@ -484,7 +489,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             print("[Screen] On")
             handle(scheduler.screenDidTurnOn(at: now))
         }
-        updateTimeDisplay()
     }
 
     // MARK: - Launch at Login
@@ -512,8 +516,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             }
         } catch {
             print("Failed to update Launch at Login setting: \(error.localizedDescription)")
-            // Optionally revert the toggle state if setting failed
-            // launchAtLoginEnabled.toggle()
         }
     }
     
@@ -553,7 +555,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 }
 
-// MARK: - Notification Window Components (Added Here)
+// MARK: - Heads-up Toast Window
 
 class NotificationWindowController: NSWindowController, NSWindowDelegate {
 

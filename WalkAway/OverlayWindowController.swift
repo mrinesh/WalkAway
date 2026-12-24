@@ -2,9 +2,6 @@ import AppKit
 import SwiftUI
 
 class OverlayWindowController: NSWindowController {
-    // Remove internal message list - messages will be provided by AppDelegate
-    // private let motivationalMessages = [...]
-    
     var currentMessage: String = "Take a break!" // This will be set by AppDelegate
     var skipCallback: (() -> Void)?
     private var timeLabel: NSTextField?
@@ -13,8 +10,6 @@ class OverlayWindowController: NSWindowController {
     // Keep track of background animation layers
     private var backgroundLayers: [CALayer] = []
     private var animationTimers: [Timer] = [] // Store all timers for cleanup
-    // Remove message timer - AppDelegate handles message selection
-    // private var messageTimer: Timer?
     private var skipButton: NSButton?
     var isSkippable: Bool = true // Property to control button visibility
     
@@ -48,9 +43,6 @@ class OverlayWindowController: NSWindowController {
         // 5. Set up content view (now that the frame should be correctly set)
         setupContentView()
     }
-    
-    // Remove internal random message function
-    // private func getRandomMotivationalMessage() -> String { ... }
     
     private func setupContentView() {
         guard let window = self.window else { return }
@@ -495,7 +487,6 @@ class OverlayWindowController: NSWindowController {
     func updateTimeDisplay(_ timeString: String) {
         DispatchQueue.main.async { [weak self] in
             self?.timeLabel?.stringValue = timeString
-            // Remove the pulse animation - keep the timer still
         }
     }
     
@@ -554,7 +545,6 @@ class OverlayWindowController: NSWindowController {
     deinit {
         print("OverlayWindowController deinit")
         cleanupTimers()
-        // Optionally remove background layers if needed, though window closure handles this
         backgroundLayers.forEach { $0.removeFromSuperlayer() }
         backgroundLayers.removeAll()
     }

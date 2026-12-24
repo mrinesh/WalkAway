@@ -66,9 +66,7 @@ struct SettingsView: View {
             }
 
             HStack {
-                Text("WalkAway")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                UpdateFooter()
                 Spacer()
                 Button("Quit") {
                     NSApplication.shared.terminate(nil)
@@ -193,6 +191,68 @@ private struct ProgressRing<Label: View>: View {
                 .rotationEffect(.degrees(-90))
                 .animation(.smooth, value: progress)
             label
+        }
+    }
+}
+
+// MARK: - Update Footer
+
+/// Version number plus a Check for Updates button. Only contacts GitHub when clicked.
+private struct UpdateFooter: View {
+    private enum UpdateState: Equatable {
+        case idle, checking, upToDate, available(String), installing, failed
+    }
+
+    @State private var state = UpdateState.idle
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("WalkAway \(UpdateChecker.currentVersion)")
+                .foregroundStyle(.secondary)
+
+            switch state {
+            case .idle:
+                Button("Check for Updates") { check() }
+                    .buttonStyle(.link)
+            case .checking:
+                ProgressView().controlSize(.mini)
+                Text("Checking…").foregroundStyle(.secondary)
+            case .upToDate:
+                Text("Up to date").foregroundStyle(.secondary)
+            case .available(let version):
+                Button("Update to \(version)") { install() }
+                    .buttonStyle(.link)
+            case .installing:
+                ProgressView().controlSize(.mini)
+                Text("Updating…").foregroundStyle(.secondary)
+            case .failed:
+                Button("Couldn't check. Retry") { check() }
+                    .buttonStyle(.link)
+            }
+        }
+        .font(.caption)
+    }
+
+    private func check() {
+        state = .checking
+        Task {
+            do {
+                let latest = try await UpdateChecker.latestVersion()
+                state = UpdateChecker.isVersion(latest, newerThan: UpdateChecker.currentVersion) ? .available(latest) : .upToDate
+            } catch {
+                print("[Update] Check failed: \(error.localizedDescription)")
+                state = .failed
+            }
+        }
+    }
+
+    private func install() {
+        state = .installing
+        do {
+            try UpdateChecker.installLatest()
+        } catch {
+            print("[Update] Couldn't start the installer: \(error.localizedDescription)")
+            state = .failed
         }
     }
 }

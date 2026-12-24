@@ -197,3 +197,51 @@ struct BreakSchedulerTests {
         #expect(second == [.warning])
     }
 }
+
+@Suite("Microphone call detection")
+struct MicrophoneCallDetectorTests {
+    private func counts(_ bundleID: String) -> Bool {
+        AppDelegate.MicrophoneCallDetector.countsAsCall(bundleID: bundleID)
+    }
+
+    @Test func browsersAndCallAppsCount() {
+        #expect(counts("com.google.Chrome.helper"))
+        #expect(counts("com.microsoft.edgemac"))
+        #expect(counts("com.tinyspeck.slackmacgap"))
+        #expect(counts("com.hnc.Discord.helper"))
+        #expect(counts("com.microsoft.teams2.modulehost"))
+    }
+
+    @Test func appleCallAppsAndSafariWebCallsCount() {
+        #expect(counts("com.apple.FaceTime"))
+        #expect(counts("com.apple.Safari"))
+        #expect(counts("com.apple.WebKit.GPU"))
+    }
+
+    @Test func appleBackgroundServicesDontCount() {
+        #expect(!counts("com.apple.CoreSpeech"), "Siri listens all the time")
+        #expect(!counts("com.apple.SpeechRecognitionCore"))
+        #expect(!counts("com.apple.dictation"))
+    }
+
+    @Test func unidentifiedProcessesDontCount() {
+        #expect(!counts(""))
+    }
+}
+
+
+@Suite("Update version comparison")
+struct UpdateVersionTests {
+    @Test func newerVersionsAreDetected() {
+        #expect(UpdateChecker.isVersion("1.1.0", newerThan: "1.0"))
+        #expect(UpdateChecker.isVersion("1.10.0", newerThan: "1.9.2"), "compares numbers, not text")
+        #expect(UpdateChecker.isVersion("2.0", newerThan: "1.99.99"))
+        #expect(UpdateChecker.isVersion("1.1.1", newerThan: "1.1"))
+    }
+
+    @Test func sameOrOlderVersionsAreNotUpdates() {
+        #expect(!UpdateChecker.isVersion("1.1", newerThan: "1.1.0"))
+        #expect(!UpdateChecker.isVersion("1.1.0", newerThan: "1.1.0"))
+        #expect(!UpdateChecker.isVersion("1.0.9", newerThan: "1.1.0"))
+    }
+}
