@@ -13,3 +13,6 @@ DerivedData/
 *.xcarchive
 *.dSYM
 *.dSYM.zip
+
+# Coverage data from running instrumented builds
+*.profraw
