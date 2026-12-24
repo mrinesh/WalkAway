@@ -66,7 +66,13 @@ struct SettingsView: View {
             }
 
             HStack {
-                UpdateFooter()
+                VStack(alignment: .leading, spacing: 2) {
+                    UpdateFooter()
+                    Link("by mrinesh", destination: URL(string: "https://github.com/mrinesh")!)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .help("github.com/mrinesh")
+                }
                 Spacer()
                 Button("Quit") {
                     NSApplication.shared.terminate(nil)
