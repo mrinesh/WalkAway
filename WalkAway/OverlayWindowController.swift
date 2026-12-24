@@ -1,33 +1,6 @@
 import AppKit
 import SwiftUI
 
-// Extension to convert NSBezierPath to CGPath
-extension NSBezierPath {
-    var cgPath: CGPath {
-        let path = CGMutablePath()
-        var points = [CGPoint](repeating: .zero, count: 3)
-        
-        for i in 0..<self.elementCount {
-            let type = self.element(at: i, associatedPoints: &points)
-            
-            switch type {
-            case .moveTo:
-                path.move(to: points[0])
-            case .lineTo:
-                path.addLine(to: points[0])
-            case .curveTo:
-                path.addCurve(to: points[2], control1: points[0], control2: points[1])
-            case .closePath:
-                path.closeSubpath()
-            @unknown default:
-                break
-            }
-        }
-        
-        return path
-    }
-}
-
 class OverlayWindowController: NSWindowController {
     // Remove internal message list - messages will be provided by AppDelegate
     // private let motivationalMessages = [...]
@@ -76,14 +49,6 @@ class OverlayWindowController: NSWindowController {
         setupContentView()
     }
     
-    // Default convenience init (update if needed, or remove if only screen-specific init is used)
-    convenience init() {
-        guard let mainScreen = NSScreen.main else {
-            fatalError("Could not find main screen for default init")
-        }
-        self.init(screen: mainScreen, isSkippable: true) // Default to skippable
-    }
-    
     // Remove internal random message function
     // private func getRandomMotivationalMessage() -> String { ... }
     
@@ -93,7 +58,9 @@ class OverlayWindowController: NSWindowController {
         // Create a visual effect view for the background blur
         visualEffectView = NSVisualEffectView(frame: window.contentView?.bounds ?? .zero)
         guard let visualEffectView = visualEffectView else { return }
-        visualEffectView.material = .ultraDark 
+        // The opaque gradient layers cover this; the material just keeps the blur dark under them
+        visualEffectView.material = .fullScreenUI
+        visualEffectView.appearance = NSAppearance(named: .darkAqua)
         visualEffectView.state = .active
         visualEffectView.blendingMode = .behindWindow
         visualEffectView.wantsLayer = true
@@ -251,10 +218,8 @@ class OverlayWindowController: NSWindowController {
         button.heightAnchor.constraint(equalToConstant: 44).isActive = true
         
         // Add a single tracking area for hover effect
-        if let existingAreas = button.trackingAreas as? [NSTrackingArea] {
-            for area in existingAreas {
-                button.removeTrackingArea(area)
-            }
+        for area in button.trackingAreas {
+            button.removeTrackingArea(area)
         }
         
         let trackingArea = NSTrackingArea(

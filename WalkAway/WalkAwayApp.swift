@@ -7,14 +7,7 @@
 
 import SwiftUI
 import AppKit
-import Combine
-import ServiceManagement // Import for Launch at Login
-import AVFoundation
-import CoreAudio
-import AVKit // Add AVKit for capture device access
-#if canImport(Darwin)
-import Darwin
-#endif
+import ServiceManagement // Launch at Login
 
 @main
 struct WalkAwayApp: App {
@@ -62,19 +55,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     
     // Constants
     let preBreakWarningDuration: TimeInterval = 30.0 // Duration of the warning popup
-    let targetMeetingAppBundleIDs: Set<String> = [
-        "us.zoom.xos",             // Zoom
-        "com.microsoft.teams",     // Microsoft Teams
-        "com.webex.meetingmanager",// Webex Meetings App (may vary)
-        "Cisco-Systems.Spark",    // Webex App (newer)
-        "com.skype.skype",         // Skype
-        // Browser-based are harder - might need to add Safari/Chrome/Edge if GMeet detection is critical, but it's less precise
-        // "com.apple.Safari",
-        // "com.google.Chrome",
-        // "com.microsoft.edgemac"
-    ]
-    // Add missing declaration for ownBundleID
-    let ownBundleID = Bundle.main.bundleIdentifier ?? "com.example.WalkAway" // Get own ID, provide fallback
+    let ownBundleID = Bundle.main.bundleIdentifier ?? "io.github.mrinesh.WalkAway"
     
     // Current state
     var isBreakActive = false
@@ -93,9 +74,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     
     // Pause state tracking
     var isPaused: Bool = false
-    var timerStartTime: Date? // Start time of the current timer phase (main or final countdown)
-    var remainingTimeUntilBreak: TimeInterval = 0 // Total time remaining until break starts (used when paused)
-    var remainingPreBreakTime: TimeInterval = 0 // Time remaining in pre-break warning (used when paused)
     
     // Add a published property to update the UI with time remaining
     @objc dynamic var timeUntilBreakFormatted: String = "--:--"
@@ -129,8 +107,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         var name: String { "Zoom" }
         
         func isInMeeting() -> Bool {
-            ProcessInfo.processInfo.processIdentifier != 0 &&
-                NSRunningApplication.runningApplications(withBundleIdentifier: "us.zoom.CptHost").count > 0
+            !NSRunningApplication.runningApplications(withBundleIdentifier: "us.zoom.CptHost").isEmpty
         }
     }
 
@@ -455,7 +432,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         } else {
             pauseTimer()
         }
-        self.objectWillChange.send()
     }
 
     func showPauseNotification(message: String) {
