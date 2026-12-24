@@ -10,6 +10,9 @@ Every so often, WalkAway takes over your screens with a calm countdown and a nud
 ![Swift](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-0A84FF)
 ![Menu bar app](https://img.shields.io/badge/type-menu%20bar%20app-5E5CE6)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+
+**[Install in one step](#install)** · Free and open source · No account · No permissions to grant
 
 </div>
 
@@ -38,6 +41,58 @@ Long, unbroken stretches at a screen lead to eye strain, stiff shoulders, and sl
 - Lives in the menu bar only: no Dock icon, no windows.
 - See time until the next break at a glance; pause or resume at any time.
 - Optional **Launch at Login**.
+
+## Install
+
+WalkAway needs **macOS 15.2 or later** and runs on both Apple Silicon and Intel Macs.
+
+### Option 1: One-line install (recommended)
+
+1. Open **Terminal**: press **⌘ Space**, type `Terminal`, and press Return.
+2. Paste this line and press Return:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/mrinesh/WalkAway/main/install.sh | bash
+   ```
+
+That's it. WalkAway starts right away. Look for the **walking figure** in your menu bar.
+
+The [install script](install.sh) is about 50 lines and you're welcome to read it first. It downloads the latest release from this repo, copies `WalkAway.app` into your Applications folder, and opens it. Run the same line again any time to update.
+
+### Option 2: Download it yourself
+
+1. Download **WalkAway.zip** from the [latest release](https://github.com/mrinesh/WalkAway/releases/latest).
+2. Double-click the zip, then drag **WalkAway** into your **Applications** folder.
+3. Open WalkAway. macOS says it *"could not verify"* the app. Click **Done**. (This happens once; see [why](#why-does-macos-warn-about-the-app).)
+4. Open **System Settings → Privacy & Security**, scroll to the bottom, and click **Open Anyway** next to WalkAway. Enter your password if asked.
+
+WalkAway opens, and from then on it opens normally.
+
+### Getting started
+
+- Click the **walking figure** in the menu bar to see the time until your next break and change settings.
+- To start WalkAway automatically, turn on **Launch at login**. macOS shows a *"Login Item Added"* notification. That's expected.
+- To quit, open the popover and click **Quit** (or press **⌘Q** while it's open).
+
+### Uninstall
+
+1. Turn off **Launch at login** in the popover, then click **Quit**.
+2. Drag **WalkAway** from Applications to the Trash.
+3. Optional: to remove your saved settings too, run `defaults delete io.github.mrinesh.WalkAway` in Terminal.
+
+## Permissions
+
+**WalkAway doesn't ask for any permissions.** There are no pop-ups for accessibility, screen recording, microphone, camera, notifications, or files, because it doesn't need any of them:
+
+| WalkAway needs to know… | How it finds out | Permission |
+| --- | --- | --- |
+| Whether you're at your Mac | Seconds since your last key press or mouse move (not *which* keys) | None |
+| Whether you're in a meeting | Which meeting apps are running and whether a call is in progress | None |
+| Whether a video is playing | Whether any app is keeping the display awake | None |
+| Whether the screen is locked or asleep | Standard macOS screen-lock and sleep events | None |
+| How to pause your video for a break | A Pause command sent through macOS's media controls | None |
+
+The only system message you'll ever see is the *"Login Item Added"* notification, and only if you turn on Launch at login.
 
 ## Settings
 
@@ -78,34 +133,10 @@ The countdown only runs while you're actually at your Mac:
 | Screen saver, lock, display or Mac sleep for 10 s or more | Reset, shown as **Away** |
 | You're in a meeting | Runs, even without input. If it reaches zero, the break waits until the call ends, then starts 2 minutes later |
 
-## Getting started
-
-### Requirements
-- macOS 15.2 or later
-- Xcode 16 or later
-
-### Run from Xcode
-```bash
-git clone https://github.com/mrinesh/WalkAway.git
-cd WalkAway
-open WalkAway.xcodeproj
-```
-Press **⌘R**. The project is set to *Sign to Run Locally*, so you don't need an Apple Developer account.
-
-### Install a Release build
-```bash
-xcodebuild -project WalkAway.xcodeproj -scheme WalkAway \
-  -configuration Release -derivedDataPath build build
-cp -R build/Build/Products/Release/WalkAway.app /Applications/
-open /Applications/WalkAway.app
-```
-
-To quit, open the menu bar popover and click **Quit WalkAway** (or press **⌘Q** while it's open).
-
 ## Privacy
 
 - **Nothing leaves your Mac.** No network access, no analytics, no accounts.
-- Settings are stored locally in `UserDefaults`.
+- Settings are stored locally in `UserDefaults` (`io.github.mrinesh.WalkAway`).
 - Meeting detection only looks at which apps are running and at macOS power assertions (the same list `pmset -g assertions` shows). It never accesses your camera, microphone, or meeting content.
 
 ## Under the hood
@@ -118,6 +149,8 @@ To quit, open the menu bar popover and click **Quit WalkAway** (or press **⌘Q*
 | [`OverlayWindowController.swift`](WalkAway/OverlayWindowController.swift) | The full-screen break window, one per display, with its animated background and Skip button. |
 | [`MediaController.swift`](WalkAway/MediaController.swift) | Pauses system-wide “Now Playing” media when a break starts. |
 | [`welcome.mp3`](WalkAway/welcome.mp3) | The end-of-break chime. |
+| [`install.sh`](install.sh) | The one-line installer: downloads the latest release into Applications. |
+| [`scripts/build-release.sh`](scripts/build-release.sh) | Builds a universal Release and zips it for a GitHub release. |
 
 ### Idle and screen-off detection
 Once a second, WalkAway asks macOS how long it has been since the last keyboard, mouse or trackpad input (`CGEventSource.secondsSinceLastEventType`). This covers the whole system and needs no permissions. To tell whether a video is playing, it checks whether any app is keeping the display awake (`PreventUserIdleDisplaySleep`), which video players do and music players don't.
@@ -150,6 +183,30 @@ To run the unit tests:
 xcodebuild test -project WalkAway.xcodeproj -scheme WalkAway -only-testing:WalkAwayTests
 ```
 
+## Why does macOS warn about the app?
+
+Apple only lets an app open without warnings if the developer pays for an Apple Developer account and submits each build to Apple for a malware scan ("notarization"). WalkAway is a free side project and isn't notarized, so macOS can't vouch for it and asks you to confirm once.
+
+The one-line installer skips the warning because files downloaded from Terminal aren't flagged the way browser downloads are. Either way, the app is identical: it's built from the code in this repo, and you can [build it yourself](#build-from-source) if you prefer.
+
+## Build from source
+
+You need Xcode 16 or later. No Apple Developer account is required: the project is set to *Sign to Run Locally*.
+
+```bash
+git clone https://github.com/mrinesh/WalkAway.git
+cd WalkAway
+open WalkAway.xcodeproj
+```
+
+Press **⌘R** to run. To build a universal Release and install it:
+
+```bash
+scripts/build-release.sh
+ditto build/Build/Products/Release/WalkAway.app /Applications/WalkAway.app
+open /Applications/WalkAway.app
+```
+
 ## Known limitations
 
 - **Media pausing relies on private macOS behavior** and could break in a future macOS update.
@@ -162,6 +219,19 @@ xcodebuild test -project WalkAway.xcodeproj -scheme WalkAway -only-testing:WalkA
 
 Issues and pull requests are welcome. If you're adding support for a new meeting app, implement the `MeetingDetector` protocol in `WalkAwayApp.swift` and register it in `MeetingMonitor`.
 
+### Publishing a release
+
+`install.sh` always installs `WalkAway.zip` from the newest GitHub release. To publish one, bump **Version** in Xcode (target → General), then:
+
+```bash
+scripts/build-release.sh
+gh release create v1.0.0 build/WalkAway.zip --title "WalkAway 1.0.0" --generate-notes
+```
+
 ## Acknowledgements
 
 The Perl-based `MediaRemote` workaround is inspired by [ungive/mediaremote-adapter](https://github.com/ungive/mediaremote-adapter).
+
+## License
+
+WalkAway is released under the [MIT License](LICENSE).
