@@ -35,10 +35,25 @@ if [ ! -d "$tmp/WalkAway.app" ]; then
     exit 1
 fi
 
-# Quit a running copy so it can be replaced
-osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
-pkill -x WalkAway >/dev/null 2>&1 || true
-sleep 1
+# Quit a running copy so it can be replaced, and wait until it's gone: if it's still running,
+# `open` below would just bring the old copy to the front.
+# -a matters: when WalkAway runs this script to update itself, the app is our ancestor,
+# and pgrep/pkill skip ancestors by default.
+walkaway_running() { pgrep -a -x WalkAway >/dev/null 2>&1; }
+wait_for_quit() {
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        walkaway_running || return 0
+        sleep 0.5
+    done
+    return 1
+}
+if walkaway_running; then
+    osascript -e "with timeout of 5 seconds" \
+        -e "if application id \"$BUNDLE_ID\" is running then tell application id \"$BUNDLE_ID\" to quit" \
+        -e "end timeout" >/dev/null 2>&1 || true
+    wait_for_quit || { pkill -a -x WalkAway >/dev/null 2>&1 || true; wait_for_quit; } \
+        || { pkill -9 -a -x WalkAway >/dev/null 2>&1 || true; sleep 1; }
+fi
 
 echo "Installing to $dest_dir..."
 rm -rf "$app"
